@@ -63,7 +63,8 @@ const defaultState = () => ({
 let state;
 let view = location.hash.slice(1) || 'ringkasan';
 let selectedFarm = 'semua';
-let period = '7hari';
+let period = 'bulan';
+let selectedMonth = today().slice(0, 7);
 let supabase = null;
 let backend = 'local';
 let loading = false;
@@ -113,26 +114,50 @@ function loadLocal() {
 function persist() { localStorage.setItem('ruangfarm-v1', JSON.stringify(state)); }
 function farmById(id) { return state.farms.find(f => f.id === id); }
 function defaultFarmId() { return state.farms.find(f => f.code === 'CKL')?.id || state.farms.find(f => f.status === 'Beroperasi')?.id || state.farms[0]?.id; }
-function periodDays() { return period === 'hariini' ? 1 : period === '30hari' ? 30 : 7; }
+function periodRange() {
+  const currentDate = today();
+  if (period === 'bulan') {
+    const [year, month] = selectedMonth.split('-').map(Number);
+    const lastDay = new Date(year, month, 0).getDate();
+    const start = `${selectedMonth}-01`;
+    const end = selectedMonth === currentDate.slice(0, 7) ? currentDate : `${selectedMonth}-${String(lastDay).padStart(2, '0')}`;
+    return { start, end };
+  }
+  const end = currentDate;
+  const days = period === 'hariini' ? 1 : period === '30hari' ? 30 : 7;
+  return { start: shiftDate(-(days - 1)), end };
+}
+function periodRangeLabel() {
+  const { start, end } = periodRange();
+  return `${dateLabel(start)} — ${dateLabel(end)}`;
+}
+function periodDescription() {
+  if (period === 'bulan') return `Bulan ${dateLabel(`${selectedMonth}-01`, { month: 'long', year: 'numeric' })}`;
+  if (period === 'hariini') return 'Hari ini';
+  return `${period === '30hari' ? 30 : 7} hari terakhir`;
+}
+function periodFilterMarkup() {
+  return `<div class="select-wrap"><select class="select-control" id="periodFilter"><option value="hariini" ${period === 'hariini' ? 'selected' : ''}>Hari ini</option><option value="7hari" ${period === '7hari' ? 'selected' : ''}>7 hari terakhir</option><option value="30hari" ${period === '30hari' ? 'selected' : ''}>30 hari terakhir</option><option value="bulan" ${period === 'bulan' ? 'selected' : ''}>Per bulan</option></select></div>${period === 'bulan' ? `<div class="select-wrap"><input class="select-control" type="month" id="monthFilter" value="${esc(selectedMonth)}" aria-label="Pilih bulan"></div>` : ''}`;
+}
 function filteredReports(farmId = selectedFarm) {
-  const cutoff = shiftDate(-(periodDays() - 1));
-  return state.reports.filter(r => (farmId === 'semua' ? farmById(r.farm_id)?.status === 'Beroperasi' : r.farm_id === farmId) && r.date >= cutoff && r.date <= today());
+  const { start, end } = periodRange();
+  return state.reports.filter(r => (farmId === 'semua' ? farmById(r.farm_id)?.status === 'Beroperasi' : r.farm_id === farmId) && r.date >= start && r.date <= end);
 }
 function filteredSales(farmId = selectedFarm) {
-  const cutoff = shiftDate(-(periodDays() - 1));
-  return state.sales.filter(s => (farmId === 'semua' || s.farm_id === farmId) && s.date >= cutoff && s.date <= today());
+  const { start, end } = periodRange();
+  return state.sales.filter(s => (farmId === 'semua' || s.farm_id === farmId) && s.date >= start && s.date <= end);
 }
 function paidSalesTotal(sales) {
   return sales.filter(s => (s.status || 'Dibayar') === 'Dibayar').reduce((total, sale) => total + Number(sale.amount || 0), 0);
 }
 function isInternalCash(cash) { return cash.scope==='Pindah dana internal'||cash.method==='Pindah dana internal'; }
 function dashboardCashRows(farmId=selectedFarm) {
-  const cutoff=shiftDate(-(periodDays()-1)), selected=farmId==='semua'?null:farmById(farmId);
+  const { start, end } = periodRange(), selected=farmId==='semua'?null:farmById(farmId);
   return state.cash.filter(c=>{
     const matchesFarm=farmId==='semua'
       ?(!c.farm_id||farmById(c.farm_id)?.status==='Beroperasi')
       :(c.farm_id===farmId||(c.scope==='Grup Cikalong'&&selected?.code==='CKL'));
-    return matchesFarm&&c.date>=cutoff&&c.date<=today();
+    return matchesFarm&&c.date>=start&&c.date<=end;
   });
 }
 function paidCashOutTotal(rows) {
@@ -164,7 +189,13 @@ function recentReportRows(rows) {
 }
 function renderChart(rows) {
   if (!rows.length) return '<div class="chart-empty">Belum ada data produksi pada periode ini.</div>';
-  const days = Array.from({ length: Math.min(periodDays(), 7) }, (_, i) => shiftDate(-(Math.min(periodDays(), 7) - 1 - i)));
+  const { start, end } = periodRange();
+  const dayCount = Math.max(1, Math.round((Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86400000) + 1);
+  const days = Array.from({ length: dayCount }, (_, i) => {
+    const date = new Date(`${start}T12:00:00Z`);
+    date.setUTCDate(date.getUTCDate() + i);
+    return date.toISOString().slice(0, 10);
+  });
   const values = days.map(d => {
     const dailyRows=rows.filter(r=>r.date===d&&r.eggs!==null&&r.eggs!==undefined);
     return dailyRows.length?dailyRows.reduce((sum,r)=>sum+Number(r.eggs),0):null;
@@ -178,7 +209,8 @@ function renderChart(rows) {
   points.forEach((point,index)=>{if(!point)return;if(!segments.length||points[index-1]===null)segments.push([]);segments.at(-1).push(point);});
   const paths=segments.filter(segment=>segment.length>1).map(segment=>segment.map((p,i)=>`${i?'L':'M'}${p[0]},${p[1]}`).join(' '));
   const areas=segments.filter(segment=>segment.length>1).map(segment=>`${segment.map((p,i)=>`${i?'L':'M'}${p[0]},${p[1]}`).join(' ')} L${segment.at(-1)[0]},${y0+h} L${segment[0][0]},${y0+h} Z`);
-  const labels = days.map((d,i)=>`<text x="${x0+(days.length===1?w/2:w*i/(days.length-1))}" y="186" text-anchor="middle">${new Date(`${d}T12:00:00`).toLocaleDateString('id-ID',{day:'numeric',month:'short'})}</text>`).join('');
+  const labelStep = Math.max(1, Math.ceil(days.length / 7));
+  const labels = days.map((d,i)=>i===0||i===days.length-1||i%labelStep===0?`<text x="${x0+(days.length===1?w/2:w*i/(days.length-1))}" y="186" text-anchor="middle">${new Date(`${d}T12:00:00`).toLocaleDateString('id-ID',{day:'numeric',month:'short'})}</text>`:'').join('');
   const circles = points.map((p,i)=>p?`<circle class="point" cx="${p[0]}" cy="${p[1]}" r="3.5"><title>${dateLabel(days[i])}: ${num(values[i])} butir</title></circle>`:'').join('');
   return `<svg class="chart" viewBox="0 0 590 200" role="img" aria-label="Tren telur dihasilkan dalam butir per hari"><defs><linearGradient id="areaGradient" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="#a9cca1" stop-opacity=".42"/><stop offset="100%" stop-color="#a9cca1" stop-opacity="0"/></linearGradient></defs>${[0,1,2,3].map(i=>`<line class="grid" x1="${x0}" x2="570" y1="${y0+i*h/3}" y2="${y0+i*h/3}"/><text x="34" y="${y0+i*h/3+3}" text-anchor="end">${num(max-i*(max-min)/3)}</text>`).join('')}<path class="area" d="${areas.join(' ')}"/><path class="line" d="${paths.join(' ')}"/>${circles}${labels}</svg>`;
 }
@@ -208,7 +240,9 @@ function dashboardStockSnapshotPanel() {
   return `<article class="panel stock-panel"><div class="panel-heading"><div><h3>Saldo stok fisik terbaru</h3><p>Jumlah per kategori dan satuan dari snapshot terakhir setiap lokasi.</p></div>${action}</div>${groups.length?`<div class="stock-location-list">${groups.map(({farm,rows})=>{const date=rows[0].snapshot_date;const sorted=[...rows].sort((a,b)=>(order[a.category]??99)-(order[b.category]??99));return `<section class="stock-location"><div class="stock-location-heading"><b>${esc(farm.name)}</b><span>Snapshot ${dateLabel(date)}</span></div><div class="stock-grid">${sorted.map(r=>`<div class="stock-balance"><span>${esc(stockLabel(r.category))}</span><b>${num(r.quantity,Number.isInteger(Number(r.quantity))?0:2)} <small>${esc(r.unit)}</small></b></div>`).join('')}</div></section>`;}).join('')}</div><div class="stock-caption">Saldo fisik yang dilaporkan. Peti, kg, dan butir ditampilkan terpisah dari saldo stok terhitung.</div>`:'<div class="empty-state"><strong>Belum ada saldo stok yang dicatat.</strong><span>Catat snapshot per kategori untuk menampilkan saldo peti, kg, atau butir.</span></div>'}</article>`;
 }
 function stockRuleFor(farmId,saleCategory) {
-  return state.stockRules.find(rule=>rule.farm_id===farmId&&rule.sale_category.trim().toLocaleLowerCase()===String(saleCategory||'').trim().toLocaleLowerCase());
+  const normalized=String(saleCategory||'').trim().toLocaleLowerCase();
+  return state.stockRules.find(rule=>rule.farm_id===farmId&&rule.sale_category.trim().toLocaleLowerCase()===normalized)
+    ||(normalized==='tu'?{farm_id:farmId,sale_category:'TU',stock_category:'TU',kg_per_peti:null,conversion_confirmed:false,builtin:true}:null);
 }
 function normalizeSaleForStock(farmId,category,quantity,unit) {
   const rule=stockRuleFor(farmId,category);
@@ -221,7 +255,7 @@ function saleStockDisplay(sale) {
   return normalized.stock_category?`${num(normalized.normalized_quantity??sale.quantity,2)} ${normalized.normalized_unit||sale.unit} · ${normalized.stock_category}`:'Belum dipetakan';
 }
 function stockPosition(farmId,category,unit='kg',date=today(),excludeSaleId=null) {
-  const rule=state.stockRules.find(item=>item.farm_id===farmId&&item.stock_category===category)||null;
+  const rule=state.stockRules.find(item=>item.farm_id===farmId&&item.stock_category===category)||stockRuleFor(farmId,category);
   const kgPerPeti=Number(rule?.kg_per_peti)||0;
   const snapshots=state.stockSnapshots.filter(item=>item.farm_id===farmId&&item.category===category&&item.snapshot_date<=date);
   const snapshotDate=snapshots.reduce((latest,item)=>item.snapshot_date>latest?item.snapshot_date:latest,'');
@@ -269,7 +303,7 @@ function stockPosition(farmId,category,unit='kg',date=today(),excludeSaleId=null
   return {available:requested,unit,known,snapshotDate,notes:[...new Set(notes)],rule};
 }
 function stockMovementBreakdown(farmId,category,date=today()) {
-  const rule=state.stockRules.find(item=>item.farm_id===farmId&&item.stock_category===category)||null;
+  const rule=state.stockRules.find(item=>item.farm_id===farmId&&item.stock_category===category)||stockRuleFor(farmId,category);
   const kgPerPeti=Number(rule?.kg_per_peti)||0;
   const snapshots=state.stockSnapshots.filter(item=>item.farm_id===farmId&&item.category===category&&item.snapshot_date<=date);
   const snapshotDate=snapshots.reduce((latest,item)=>item.snapshot_date>latest?item.snapshot_date:latest,'');
@@ -298,7 +332,7 @@ function stockMovementBreakdown(farmId,category,date=today()) {
 function renderStockAvailability() {
   const farms=selectedFarm==='semua'?state.farms.filter(farm=>farm.status==='Beroperasi'):state.farms.filter(farm=>farm.id===selectedFarm);
   const cards=farms.flatMap(farm=>{
-    const categories=[...new Set(state.stockRules.filter(rule=>rule.farm_id===farm.id&&rule.stock_category).map(rule=>rule.stock_category))];
+    const categories=[...new Set(state.stockRules.filter(rule=>rule.farm_id===farm.id&&rule.stock_category).map(rule=>rule.stock_category).concat(state.stockSnapshots.filter(snapshot=>snapshot.farm_id===farm.id).map(snapshot=>snapshot.category)))];
     return categories.map(category=>{const movement=stockMovementBreakdown(farm.id,category),position=movement.position;const crateRule=state.stockRules.find(rule=>rule.farm_id===farm.id&&rule.stock_category===category&&Number(rule.kg_per_peti)>0);const crates=crateRule&&position.known?position.available/Number(crateRule.kg_per_peti):null;return `<div class="stock-available-card"><div><b>${esc(farm.name)} · ${esc(category)}</b><small>${position.snapshotDate?`Saldo dasar ${dateLabel(position.snapshotDate)}`:'Belum ada snapshot awal'}</small></div><strong>${position.known?`${num(position.available,2)} kg sisa`:'Perlu konversi'}</strong><div class="stock-flow"><span>Saldo snapshot</span><b>${movement.snapshotDate?`${num(movement.openingKg,2)} kg`:'Belum dicatat'}</b><span>Produksi sortir setelah snapshot</span><b>+ ${num(movement.producedKg,2)} kg</b><span>Penjualan dibayar sejak snapshot</span><b>− ${num(movement.soldKg,2)} kg</b></div>${crates!==null?`<small>≈ ${num(crates,2)} peti · ${num(crateRule.kg_per_peti,2)} kg/peti${crateRule.conversion_confirmed?'':' (asumsi)'}</small>`:''}${movement.pt.has?`<small>PT produksi dilaporkan: ${num(movement.pt.full)} peti penuh + ${num(movement.pt.partial)} peti parsial · ${num(movement.pt.kg,2)} kg tercatat. Belum dimasukkan ke sisa kg agar tidak dihitung ganda.</small>`:''}<small>${esc(position.notes.join(' · ')||'Sisa dihitung dari saldo dasar + produksi sortir − penjualan dibayar.')}</small></div>`;});
   }).join('');
   return `<article class="panel stock-available-panel"><div class="panel-heading"><div><h3>Stok produksi & sisa setelah penjualan</h3><p>Per kategori: saldo snapshot + produksi sortir setelah snapshot − penjualan berstatus Dibayar = sisa terhitung.</p></div></div>${cards?`<div class="stock-available-grid">${cards}</div>`:'<div class="empty-state">Aturan hubungan kategori belum tersedia. Admin dapat mengaturnya di bawah.</div>'}<p class="muted-note">Angka kg dan peti tidak dijumlahkan. Produksi telur mentah tidak otomatis ditambahkan ke saldo kategori; PT ditampilkan sebagai laporan pengemasan terpisah sampai berat peti parsial direkonsiliasi.</p></article>`;
@@ -323,7 +357,7 @@ function renderDashboard() {
   const farm = selectedFarm === 'semua' ? null : farmById(selectedFarm);
   const action = `<button class="btn btn-primary" data-action="new-report">＋ Catat produksi</button><button class="btn" data-go="laporan">Lihat laporan</button>`;
   return `${heading('OPERASI FARM', farm ? `Selamat pagi, tim ${esc(farm.name)}.` : 'Ringkasan semua lokasi aktif.', 'Pantau catatan produksi, pergerakan telur, dan hal yang perlu ditinjau.', action)}
-    <div class="filters"><span class="filter-label">Tampilkan data</span>${farmSelect()}<div class="select-wrap"><select class="select-control" id="periodFilter"><option value="hariini" ${period === 'hariini' ? 'selected' : ''}>Hari ini</option><option value="7hari" ${period === '7hari' ? 'selected' : ''}>7 hari terakhir</option><option value="30hari" ${period === '30hari' ? 'selected' : ''}>30 hari terakhir</option></select></div><span class="connection-indicator ${backend === 'supabase' ? 'connected' : 'offline'}"><i></i>${backend === 'supabase' ? 'Supabase tersambung' : 'Mode demo lokal'}</span></div>
+    <div class="filters"><span class="filter-label">Tampilkan data</span>${farmSelect()}${periodFilterMarkup()}<span class="connection-indicator ${backend === 'supabase' ? 'connected' : 'offline'}"><i></i>${backend === 'supabase' ? 'Supabase tersambung' : 'Mode demo lokal'}</span></div>
     <div class="overview-grid dashboard-overview-grid">
       <article class="metric-card"><div class="metric-top"><span class="metric-icon">◒</span>Telur dihasilkan</div><div class="metric-value">${num(eggs)} <small>butir</small></div><div class="metric-foot">${num(kg, 2)} kg · ${reports.length} hari tercatat</div></article>
       <article class="metric-card"><div class="metric-top"><span class="metric-icon">✓</span>Hasil sortir utuh</div><div class="metric-value">${num(good, 2)} <small>kg</small></div><div class="metric-foot">SU + JB · perlu konfirmasi SOP</div></article>
@@ -333,9 +367,9 @@ function renderDashboard() {
       <article class="metric-card"><div class="metric-top"><span class="metric-icon">▣</span>Saldo stok</div><div class="metric-value">${latestStockForFarm(selectedFarm==='semua'?state.farms.find(f=>f.status==='Beroperasi')?.id:selectedFarm).length?'Tercatat':'Belum'}</div><div class="metric-foot">Lihat snapshot menurut kategori dan satuan di bawah</div></article>
     </div>
     <div class="section-kicker"><h2>Stok telur saat ini</h2><span>Snapshot fisik dan saldo terhitung ditampilkan terpisah</span></div>${renderStockAvailability()}${dashboardStockSnapshotPanel()}
-    <div class="section-kicker"><h2>Ringkasan periode</h2><span>${dateLabel(shiftDate(-(periodDays() - 1)))} — ${dateLabel(today())}</span></div>
+    <div class="section-kicker"><h2>Ringkasan periode</h2><span>${periodRangeLabel()}</span></div>
     <div class="overview-lower"><article class="panel"><div class="panel-heading"><div><h3>Tren telur dihasilkan</h3><p>Produksi harian · butir</p></div><div class="chart-legend"><span><i class="legend-dot"></i>Telur dihasilkan</span></div></div>${renderChart(reports)}</article>
-      <article class="panel" style="display:flex;flex-direction:column"><div class="panel-heading"><div><h3>Ke mana telur bergerak</h3><p>${period === 'hariini' ? 'Hari ini' : `${periodDays()} hari terakhir`}</p></div><span class="pill">${farm ? esc(farm.name) : 'Semua aktif'}</span></div>
+      <article class="panel" style="display:flex;flex-direction:column"><div class="panel-heading"><div><h3>Ke mana telur bergerak</h3><p>${periodDescription()}</p></div><span class="pill">${farm ? esc(farm.name) : 'Semua aktif'}</span></div>
       <div class="movement"><div><div class="move-row"><span class="move-label"><i></i>Produksi total</span><b>${num(kg, 2)} kg</b></div><div class="move-bar"><span style="width:100%"></span></div></div><div><div class="move-row"><span class="move-label"><i></i>Sortir utuh (SU + JB)</span><b>${num(good, 2)} kg</b></div><div class="move-bar"><span style="width:${kg ? Math.min(100, good / kg * 100) : 0}%"></span></div></div><div><div class="move-row"><span class="move-label"><i></i>Terjual</span><b>${num(sold, 2)} kg</b></div><div class="move-bar"><span style="width:${kg ? Math.min(100, sold / kg * 100) : 0}%;background:#d9a366"></span></div></div><div><div class="move-row"><span class="move-label"><i></i>TC / rusak tercatat</span><b>${num(reports.reduce((s,r)=>s+Number(r.tc||0),0),2)} kg</b></div><div class="move-bar"><span style="width:${kg ? Math.min(100, reports.reduce((s,r)=>s+Number(r.tc||0),0)/kg*100) : 0}%;background:#d18475"></span></div></div></div>
       <div class="reconcile"><span>Selisih alur produksi ke sortir belum direkonsiliasi</span><b>Perlu ditinjau</b></div></article></div>
     <div class="bottom-grid"><article class="panel"><div class="panel-heading"><div><h3>Catatan produksi terbaru</h3><p>Telusuri catatan harian dan status persetujuan</p></div><button class="btn btn-sm" data-go="produksi">Semua catatan</button></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Tanggal</th><th>Produksi</th><th>Berat</th><th>Pengemasan PT</th><th>Populasi</th><th>Status</th></tr></thead><tbody>${recentReportRows(reports) || '<tr><td colspan="6" class="empty-state">Belum ada catatan pada periode ini.</td></tr>'}</tbody></table></div></article>
@@ -362,7 +396,7 @@ function renderReports() {
   const rows=filteredReports(), sales=filteredSales();
   const eggs=rows.reduce((s,r)=>s+Number(r.eggs||0),0), kg=rows.reduce((s,r)=>s+Number(r.kg||0),0), henDays=rows.reduce((s,r)=>s+Number(r.birds||0),0), feed=rows.reduce((s,r)=>s+Number(r.feed||0),0);
   const salesRevenue=paidSalesTotal(sales);
-  return `${heading('REKAP OPERASIONAL','Laporan','Ringkas periode dengan satuan, filter, dan jejak ke catatan harian.', '<button class="btn btn-primary" data-action="export-report">⇩ Ekspor CSV</button><button class="btn" data-action="print">Cetak / PDF</button>')}<div class="filters">${farmSelect()}<div class="select-wrap"><select class="select-control" id="periodFilter"><option value="hariini" ${period==='hariini'?'selected':''}>Hari ini</option><option value="7hari" ${period==='7hari'?'selected':''}>7 hari terakhir</option><option value="30hari" ${period==='30hari'?'selected':''}>30 hari terakhir</option></select></div><span class="muted-note">${dateLabel(shiftDate(-(periodDays()-1)))} — ${dateLabel(today())} · zona waktu Asia/Jakarta</span></div><div class="report-summary"><div><small>Telur dihasilkan</small><b>${num(eggs)} butir</b></div><div><small>Berat produksi</small><b>${num(kg,2)} kg</b></div><div><small>Telur terjual</small><b>${num(sales.reduce((s,x)=>s+Number(x.quantity||0),0),2)} sesuai satuan</b></div><div><small>Nilai penjualan dibayar</small><b>${rupiah(salesRevenue)}</b></div><div><small>HDP berbobot</small><b>${henDays ? `${num(eggs/henDays*100,2)}%` : 'Belum dicatat'}</b></div><div><small>Pakan tercatat</small><b>${num(feed,2)} kg</b></div><div><small>FCR dihitung</small><b>${kg&&feed?num(feed/kg,2):'Belum dicatat'}</b></div></div><article class="panel" style="margin-top:13px"><div class="panel-heading"><div><h3>Produksi harian</h3><p>Persentase agregat memakai total pembilang ÷ total penyebut.</p></div></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Tanggal</th><th>Lokasi</th><th>Butir</th><th>Kg</th><th>Pengemasan PT</th><th>Populasi</th><th>HDP</th><th>Pakan (kg)</th><th>FCR</th><th>Status</th></tr></thead><tbody>${rows.slice().sort((a,b)=>a.date.localeCompare(b.date)).map(r=>`<tr><td><b>${dateLabel(r.date)}</b></td><td>${esc(farmById(r.farm_id)?.name||'—')}</td><td>${num(r.eggs)}</td><td>${num(r.kg,2)}</td><td>${esc(ptPackingSummary(r))}</td><td>${num(r.birds)}</td><td>${r.birds?`${num(r.eggs/r.birds*100,2)}%`:'Belum dicatat'}</td><td>${num(r.feed,2)}</td><td>${r.kg&&r.feed?num(r.feed/r.kg,2):'Belum dicatat'}</td><td>${statusBadge(r.status||'Dikirim')}</td></tr>`).join('')||'<tr><td colspan="10" class="empty-state">Tidak ada data untuk filter ini.</td></tr>'}</tbody></table></div></article><p class="muted-note">Laporan dibuat ${dateLabel(today())}. Angka stok memerlukan saldo awal dan rekonsiliasi sebelum dianggap saldo aktual.</p>`;
+  return `${heading('REKAP OPERASIONAL','Laporan','Ringkas periode dengan satuan, filter, dan jejak ke catatan harian.', '<button class="btn btn-primary" data-action="export-report">⇩ Ekspor CSV</button><button class="btn" data-action="print">Cetak / PDF</button>')}<div class="filters">${farmSelect()}${periodFilterMarkup()}<span class="muted-note">${periodRangeLabel()} · zona waktu Asia/Jakarta</span></div><div class="report-summary"><div><small>Telur dihasilkan</small><b>${num(eggs)} butir</b></div><div><small>Berat produksi</small><b>${num(kg,2)} kg</b></div><div><small>Telur terjual</small><b>${num(sales.reduce((s,x)=>s+Number(x.quantity||0),0),2)} sesuai satuan</b></div><div><small>Nilai penjualan dibayar</small><b>${rupiah(salesRevenue)}</b></div><div><small>HDP berbobot</small><b>${henDays ? `${num(eggs/henDays*100,2)}%` : 'Belum dicatat'}</b></div><div><small>Pakan tercatat</small><b>${num(feed,2)} kg</b></div><div><small>FCR dihitung</small><b>${kg&&feed?num(feed/kg,2):'Belum dicatat'}</b></div></div><article class="panel" style="margin-top:13px"><div class="panel-heading"><div><h3>Produksi harian</h3><p>Persentase agregat memakai total pembilang ÷ total penyebut.</p></div></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Tanggal</th><th>Lokasi</th><th>Butir</th><th>Kg</th><th>Pengemasan PT</th><th>Populasi</th><th>HDP</th><th>Pakan (kg)</th><th>FCR</th><th>Status</th></tr></thead><tbody>${rows.slice().sort((a,b)=>a.date.localeCompare(b.date)).map(r=>`<tr><td><b>${dateLabel(r.date)}</b></td><td>${esc(farmById(r.farm_id)?.name||'—')}</td><td>${num(r.eggs)}</td><td>${num(r.kg,2)}</td><td>${esc(ptPackingSummary(r))}</td><td>${num(r.birds)}</td><td>${r.birds?`${num(r.eggs/r.birds*100,2)}%`:'Belum dicatat'}</td><td>${num(r.feed,2)}</td><td>${r.kg&&r.feed?num(r.feed/r.kg,2):'Belum dicatat'}</td><td>${statusBadge(r.status||'Dikirim')}</td></tr>`).join('')||'<tr><td colspan="10" class="empty-state">Tidak ada data untuk filter ini.</td></tr>'}</tbody></table></div></article><p class="muted-note">Laporan dibuat ${dateLabel(today())}. Angka stok memerlukan saldo awal dan rekonsiliasi sebelum dianggap saldo aktual.</p>`;
 }
 
 function renderDictionary() {
@@ -449,6 +483,7 @@ function render() {
   if($('#signOutButton'))$('#signOutButton').hidden=backend!=='supabase';
   const filter = $('#farmFilter'); if (filter) filter.addEventListener('change', e => { selectedFarm = e.target.value; render(); });
   const periodFilter = $('#periodFilter'); if (periodFilter) periodFilter.addEventListener('change', e => { period = e.target.value; render(); });
+  const monthFilter = $('#monthFilter'); if (monthFilter) monthFilter.addEventListener('change', e => { if (/^\d{4}-\d{2}$/.test(e.target.value)) selectedMonth = e.target.value; render(); });
   const termSearch = $('#termSearch'); if (termSearch) termSearch.addEventListener('input', e => $$('.term-card').forEach(card => { card.hidden = !card.dataset.search.includes(e.target.value.toLowerCase()); }));
   const logsFarmFilter=$('#logsFarmFilter'); if(logsFarmFilter)logsFarmFilter.addEventListener('change',render);
 }
@@ -732,7 +767,8 @@ function parseSmartCapture(type,text) {
     const customer=source.match(/(?:nama\s+pengirim|sender(?:\s+name)?|payer(?:\s+name)?|pelanggan|customer|pembeli)\s*(?:[:\-]\s*|\s+)([^\r\n]+)/i);if(customer)fields.customer=customer[1].trim();
     if(/transfer\s+successful|transfer\s+amount|bukti\s+transfer/i.test(source)){fields.payment_method='Transfer bank';fields.status='Dibayar';}
     else if(/tunai|cash/i.test(source))fields.payment_method='Tunai';
-    const category=source.match(/tel(?:u|o)r\s*(ayam|jumbo|bagus|retak|ecer|15\s*kg(?:\s*x\s*\d+\s*(?:krat|peti))?)/i);if(category)fields.detected_category=`Telur ${category[1]}`;
+    if(/(?:\btu\b|telur\s+utuh)/i.test(source))fields.detected_category='TU';
+    else {const category=source.match(/tel(?:u|o)r\s*(ayam|jumbo|bagus|retak|ecer|15\s*kg(?:\s*x\s*\d+\s*(?:krat|peti))?)/i);if(category)fields.detected_category=`Telur ${category[1]}`;}
   }else if(type==='cash'){
     const amount=source.match(/(?:jumlah|total|nominal|amount|idr|rp\.?)[^\d]{0,12}(\d[\d.,]*)/i);if(amount)fields.amount=captureMoney(amount[1]);
     const recipient=source.match(/(?:penerima|kepada|recipient|beneficiary(?:\s+name)?|untuk|dibayarkan\s+kepada)\s*(?:[:\-]\s*|\s+)([^\r\n]+)/i);if(recipient)fields.recipient=recipient[1].trim();
@@ -837,7 +873,7 @@ function showSaleForm(existing=null) {
   const editableFarms=state.farms.filter(f=>backend==='local'||memberships.some(m=>m.farm_id===f.id));
   const farmOpts=editableFarms.map(f=>[f.id,`${f.name} · ${f.status}`]);
   const defaultFarm=v.farm_id||(selectedFarm==='semua'?defaultFarmId():selectedFarm);
-  const categoriesFor=farmId=>[...new Set(state.stockRules.filter(r=>r.farm_id===farmId).map(r=>r.sale_category).concat(v.category||[]).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
+  const categoriesFor=farmId=>[...new Set(state.stockRules.filter(r=>r.farm_id===farmId).map(r=>r.sale_category).concat('TU',v.category||[]).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
   const categories=categoriesFor(defaultFarm);if(!categories.length)categories.push('Belum dipetakan');
   const categoryOptions=categories.map(category=>{const rule=stockRuleFor(defaultFarm,category);return [category,rule?.stock_category?`${category} → ${rule.stock_category}`:`${category} · belum dipetakan`];});
   if(!categoryOptions.some(([value])=>value===v.category)&&v.category)categoryOptions.unshift([v.category,v.category]);
