@@ -39,3 +39,20 @@
 .stock-flow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; padding: 8px 0; border-top: 1px solid #edf0eb; border-bottom: 1px solid #edf0eb; }
 .stock-flow span { font-size: 9px; color: #829083; }
 .stock-flow b { font-size: 9px; color: #39483c; text-align: right; }
+.filters { flex-wrap: wrap; }
+.month-picker-group { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.month-select { min-width: 148px; }
+.month-step-btn { min-width: 32px; min-height: 32px; padding: 4px 8px; font-size: 14px; line-height: 1; }
+.select-control:focus-visible, .input-control:focus-visible, .btn:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+.stock-pool-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; padding: 11px 13px; margin-bottom: 10px; border: 1px solid #dfeade; border-radius: 10px; background: #f5faf3; }
+.stock-pool-banner b { display: block; font-size: 11px; color: #2b4a33; }
+.stock-pool-banner small { display: block; font-size: 9px; color: #6c7c6f; }
+.stock-pool-banner strong { font: 700 18px Manrope; color: var(--green-dark); }
+.stock-pool-banner .stock-pool-warn { width: 100%; color: #9a6d24; background: #fbf3e3; padding: 6px 9px; border-radius: 7px; font-size: 9px; }
+.stock-available-card strong.stock-negative { color: var(--red); }
+@media (max-width: 760px) {
+  .filters { flex-wrap: wrap; overflow: visible; }
+  .month-picker-group .filter-label { display: inline; }
+  .month-step-btn { min-width: 40px; min-height: 40px; }
+  .select-control { min-height: 40px; font-size: 12px; }
+}
