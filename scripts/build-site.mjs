@@ -27,7 +27,7 @@ if (!url || !anonKey) {
 
 await rm(output, { recursive: true, force: true });
 await mkdir(output, { recursive: true });
-for (const file of ['index.html', 'app.js', 'styles.css']) {
+for (const file of ['index.html', 'app.js', 'batch-transactions.js', 'styles.css']) {
   await cp(path.join(root, file), path.join(output, file));
 }
 try { await cp(path.join(root, 'public'), path.join(output, 'public'), { recursive: true }); } catch (error) {

@@ -42,7 +42,8 @@ Project memakai build statis di `vercel.json`. Tambahkan `NEXT_PUBLIC_SUPABASE_U
 
 - Ringkasan produksi, sortir, snapshot stok per kategori/satuan, penjualan, tren harian, dan catatan yang perlu ditinjau.
 - Form catatan produksi, penjualan, kas keluar, istilah lokal, dan pengelolaan tempat produksi.
-- Form produksi, stok, penjualan, dan kas dapat membaca teks yang ditempel atau screenshot dari clipboard/file. Hasil OCR menjadi isian awal yang harus ditinjau pengguna sebelum disimpan. Penjualan baru memerlukan nota; metode Transfer bank juga memerlukan bukti transfer.
+- Form produksi, stok, penjualan, dan kas dapat membaca teks yang ditempel atau screenshot dari clipboard/file. Hasil OCR menjadi isian awal yang harus ditinjau pengguna sebelum disimpan. Lampiran nota dan bukti pembayaran bersifat opsional.
+- Tombol **Input dari teks** pada halaman penjualan dan kas membaca beberapa baris dalam bagian `Pemasukan` dan `Pengeluaran`, termasuk tanggal, pembeli, perkalian, dan jumlah rupiah. Periksa semua isian, metode, status, dan peringatan selisih sebelum menyimpan. Penjualan dapat dicatat tanpa saldo atau aturan stok; estimasi stok hanya diperbarui jika kategori terpetakan.
 - Laporan periode, ekspor CSV, cetak/PDF, tabel responsif, filter lokasi/periode, dan kamus yang dapat dicari.
 - Lokasi nonoperasional (pembangunan, persiapan, jeda, ditutup) tetap terlihat dan dikecualikan dari agregat produksi aktif.
 - Skema Supabase untuk farm/akses, laporan harian, penjualan, transaksi kas, istilah, dan audit.

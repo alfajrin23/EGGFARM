@@ -56,3 +56,6 @@
   .month-step-btn { min-width: 40px; min-height: 40px; }
   .select-control { min-height: 40px; font-size: 12px; }
 }
+.batch-row { border: 1px solid #e1e8e3; border-radius: 12px; padding: 16px; margin: 12px 0; }
+.batch-row-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.batch-row > small { display: block; margin: 8px 0 14px; overflow-wrap: anywhere; }
