@@ -34,4 +34,67 @@ const mismatch = context.parseBatchTransactions('Pemasukan 31 Februari 2026\n- t
 assert.equal(mismatch.rows[0].date, '');
 assert.equal(mismatch.warnings.length, 3);
 assert.equal(context.parseBatchTransactions('- telur 2 kg x 10.000').rows.length, 0);
+
+const december3 = `💸Pengeluaran 3 Desember 2026
+- beli bensin : 200.000
+- beli air : 50.000
+- Pembayaran tepung batu (grit) : 1.940.000
+- Ongkir + ongkos bongkar : 275.000
+Total pengeluaran hari ini : Rp. 525.000
+
+💵Pemasukan 3 Desember 2026
+- jual telur toko sugema 90kg : 90kg x 25.500 = 2.295.000
+- jual telur 30kg (taufik) : 750.000
+- jual telur 125kg (Sppg cilaku) : 3.125.000
+Total pemasukan hari ini : 6.170.000`;
+
+const escaped = december3.split('\n').map(line => line.replace(/^-/, '\\-') + '\\').join('\r\n');
+const formatted = december3.replace(/^(💸|💵)(.*)$/gm, '$1 *$2*').replace(/^- /gm, '');
+for (const text of [december3, escaped, `Laporan harian\n${formatted}\nTerima kasih`]) {
+  const { rows, warnings } = context.parseBatchTransactions(text);
+  assert.equal(rows.length, 7);
+  assert.equal(rows.every(row => row.date === '2026-12-03'), true);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /Total pengeluaran.*525000.*2465000/);
+  assert.equal(Array.from(rows.slice(0, 4), row => `${row.recipient}|${row.description}|${row.amount}`).join('\n'), [
+    'STAFF|beli bensin|200000', 'STAFF|beli air|50000', 'STAFF|Pembayaran tepung batu (grit)|1940000', 'STAFF|Ongkir + ongkos bongkar|275000'
+  ].join('\n'));
+  assert.equal(Array.from(rows.slice(4), row => `${row.customer}|${row.quantity}|${row.amount}`).join('\n'), [
+    'toko sugema|90|2295000', 'taufik|30|750000', 'Sppg cilaku|125|3125000'
+  ].join('\n'));
+}
+
+const incomplete = context.parseBatchTransactions(`**Pengeluaran 2026-12-03**
+1. Bayar upah kepada Pak Budi : Rp250.000,00
+beli pakan
+- biaya 2 peti
+💵 Pemasukan 03/12/2026
+- jual telur 90kg : 2.295.000
+jual telur 2,5 kg pelanggan: Lina :
+- jual telur 3 kg ke Ibu Dewi : 3 kg × 25.000
+- jual telur 1kg (Ani) : Rp
+- jual telur 1kg (Dina) : 25.5`);
+assert.equal(incomplete.rows.length, 8);
+assert.equal(incomplete.warnings.length, 0);
+assert.equal(incomplete.rows.every(row => row.date === '2026-12-03'), true);
+assert.equal(incomplete.rows[0].recipient, 'Pak Budi');
+assert.equal(incomplete.rows[0].description, 'Bayar upah');
+assert.equal(incomplete.rows[0].amount, 250000);
+assert.equal(incomplete.rows[1].recipient, 'STAFF');
+assert.equal(incomplete.rows[1].amount, 0);
+assert.equal(incomplete.rows[2].amount, 0);
+assert.equal(incomplete.rows[3].customer, '');
+assert.equal(incomplete.rows[3].amount, 2295000);
+assert.equal(incomplete.rows[4].customer, 'Lina');
+assert.equal(incomplete.rows[4].quantity, 2.5);
+assert.equal(incomplete.rows[4].amount, 0);
+assert.equal(incomplete.rows[5].customer, 'Ibu Dewi');
+assert.equal(incomplete.rows[5].amount, 75000);
+assert.equal(incomplete.rows[6].customer, 'Ani');
+assert.equal(incomplete.rows[6].amount, 0);
+assert.equal(incomplete.rows[7].amount, 0);
+const negative = context.parseBatchTransactions('Pengeluaran 3 Desember 2026\n- bensin (penerima: belum dicatat) : - 50.000\n- ongkir Rp -10.000');
+assert.equal(negative.rows[0].amount, 0);
+assert.equal(negative.rows[0].recipient, 'STAFF');
+assert.equal(negative.rows[1].amount, 0);
 console.log('Pembacaan transaksi dan validasi total berhasil.');
